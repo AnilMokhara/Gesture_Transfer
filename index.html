@@ -17,7 +17,6 @@
   </header>
 
   <main>
-    <!-- Role Selector -->
     <div class="tabs">
       <button id="tab-send" class="tab active">Send Photo</button>
       <button id="tab-receive" class="tab">Receive Photo</button>
@@ -35,8 +34,8 @@
       <input id="photo-input" type="file" accept="image/*" />
       <p id="file-info" class="hint">No photo selected yet.</p>
 
-      <label class="field-label">3. Hold OPEN_HAND (1.5s) to Send</label>
-      <button id="camera-btn" class="btn secondary">Start Camera</button>
+      <label class="field-label">3. Hold OPEN_HAND (1.5s) to Ready Transfer</label>
+      <button id="camera-btn" class="btn secondary">Start Sender Camera</button>
 
       <div class="camera-box">
         <video id="webcam" autoplay playsinline muted></video>
@@ -47,19 +46,28 @@
       <div class="progress-wrap">
         <div id="hold-bar" class="progress-bar"></div>
       </div>
-      <button id="manual-send-btn" class="btn outline" disabled>Or Tap to Send Manually</button>
+      <button id="manual-send-btn" class="btn outline" disabled>Or Tap to Ready Manually</button>
     </section>
 
     <!-- RECEIVER VIEW -->
     <section id="receive-panel" class="card hidden">
-      <p class="field-label">Your Pairing Code</p>
+      <p class="field-label">1. Your Pairing Code</p>
       <div id="my-code" class="code-box">Generating...</div>
       <p class="hint">Enter this code on the sender's phone to pair.</p>
 
+      <label class="field-label">2. Catch Photo with FIST → OPEN_HAND</label>
+      <button id="recv-camera-btn" class="btn secondary">Start Receiver Camera</button>
+
+      <div class="camera-box">
+        <video id="recv-webcam" autoplay playsinline muted></video>
+        <canvas id="recv-overlay"></canvas>
+        <div id="recv-gesture-badge" class="badge">CAMERA OFF</div>
+      </div>
+
       <div id="incoming-box" class="incoming hidden">
-        <p id="incoming-text">Incoming photo...</p>
+        <p id="incoming-text">Photo ready! Make a FIST, then OPEN_HAND to catch it.</p>
         <div class="row">
-          <button id="accept-btn" class="btn primary">Accept</button>
+          <button id="accept-btn" class="btn primary">Catch Manually</button>
           <button id="decline-btn" class="btn danger">Decline</button>
         </div>
       </div>
