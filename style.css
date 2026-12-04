@@ -6,9 +6,12 @@
 }
 
 body {
-  background: #0f172a;
+  background: #020617;
   color: #f8fafc;
   min-height: 100vh;
+}
+
+#setup-screen {
   padding: 16px;
 }
 
@@ -60,22 +63,11 @@ main {
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .hidden {
   display: none !important;
-}
-
-/* Keeps camera active on Android without showing it */
-.hidden-cam {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
 }
 
 .field-label {
@@ -106,14 +98,14 @@ input[type="file"] {
 }
 
 .btn {
-  padding: 11px 14px;
+  padding: 12px 14px;
   border: none;
-  border-radius: 8px;
+  border-radius: 10px;
   font-weight: 600;
+  font-size: 0.95rem;
   cursor: pointer;
   color: #ffffff;
   text-align: center;
-  text-decoration: none;
 }
 
 .btn:disabled {
@@ -123,60 +115,126 @@ input[type="file"] {
 
 .primary { background: #2563eb; }
 .secondary { background: #0d9488; }
-.danger { background: #dc2626; }
-.outline {
-  background: transparent;
-  border: 1px solid #475569;
-  color: #cbd5e1;
-  flex: 1;
+
+.code-box {
+  background: #0f172a;
+  border: 2px dashed #38bdf8;
+  border-radius: 10px;
+  padding: 16px;
+  text-align: center;
+  font-size: 1.6rem;
+  font-weight: 800;
+  letter-spacing: 2px;
+  color: #38bdf8;
 }
 
-.photo-stage {
-  position: relative;
-  width: 100%;
-  min-height: 260px;
-  background: #020617;
-  border-radius: 12px;
-  border: 1px solid #334155;
+.hint {
+  font-size: 0.8rem;
+  color: #94a3b8;
+}
+
+/* FULL-SCREEN PHOTO STAGE */
+.stage {
+  position: fixed;
+  inset: 0;
+  background: #000000;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  z-index: 100;
 }
 
-.stage-img {
+.stage-photo {
   width: 100%;
-  max-height: 380px;
+  height: 100%;
   object-fit: contain;
-  display: block;
+  transition: transform 0.25s ease, opacity 0.25s ease;
 }
 
-.placeholder {
-  color: #64748b;
-  font-size: 0.9rem;
+.stage-photo.grabbed {
+  transform: scale(0.86);
+  opacity: 0.65;
+}
+
+.stage-photo.pop-in {
+  animation: popIn 0.28s ease-out;
+}
+
+@keyframes popIn {
+  from { transform: scale(0.85); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+.stage-empty {
+  color: #475569;
+  font-size: 1rem;
   text-align: center;
-  padding: 20px;
+  padding: 24px;
+}
+
+.stage-top {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+}
+
+.stage-top-right {
+  display: flex;
+  gap: 8px;
+}
+
+.mini-btn {
+  pointer-events: auto;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #e2e8f0;
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primary-mini {
+  background: rgba(37, 99, 235, 0.88);
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.stage-bottom {
+  position: absolute;
+  bottom: 18px;
+  left: 18px;
+  right: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
 }
 
 .signal-pill {
-  position: absolute;
-  bottom: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: rgba(15, 23, 42, 0.88);
-  border: 1px solid #38bdf8;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(56, 189, 248, 0.5);
   color: #38bdf8;
   padding: 6px 14px;
   border-radius: 999px;
   font-size: 0.8rem;
-  font-weight: 700;
-  white-space: nowrap;
+  font-weight: 600;
 }
 
 .progress-wrap {
   width: 100%;
-  height: 8px;
-  background: #0f172a;
+  max-width: 320px;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 999px;
   overflow: hidden;
 }
@@ -188,14 +246,13 @@ input[type="file"] {
   transition: width 0.08s linear;
 }
 
-.code-box {
-  background: #0f172a;
-  border: 2px dashed #38bdf8;
-  border-radius: 10px;
-  padding: 14px;
-  text-align: center;
-  font-size: 1.5rem;
-  font-weight: 800;
-  letter-spacing: 2px;
-  color: #38bdf8;
+/* Invisible active camera */
+.hidden-cam {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
