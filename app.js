@@ -7,64 +7,63 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 
-// UI Elements
+// Setup UI
+const setupScreen = document.getElementById("setup-screen");
 const statusEl = document.getElementById("status");
 const tabSend = document.getElementById("tab-send");
 const tabReceive = document.getElementById("tab-receive");
 const sendPanel = document.getElementById("send-panel");
 const receivePanel = document.getElementById("receive-panel");
 
-// Sender UI
 const peerCodeInput = document.getElementById("peer-code-input");
 const connectBtn = document.getElementById("connect-btn");
 const photoInput = document.getElementById("photo-input");
-const senderPreview = document.getElementById("sender-preview");
-const senderPlaceholder = document.getElementById("sender-placeholder");
-const gestureSignal = document.getElementById("gesture-signal");
-const holdBar = document.getElementById("hold-bar");
-const cameraBtn = document.getElementById("camera-btn");
-const manualSendBtn = document.getElementById("manual-send-btn");
-const video = document.getElementById("webcam");
+const fileInfo = document.getElementById("file-info");
+const startSenderBtn = document.getElementById("start-sender-btn");
 
-// Receiver UI
 const myCodeEl = document.getElementById("my-code");
-const recvCameraBtn = document.getElementById("recv-camera-btn");
-const receivedImg = document.getElementById("received-img");
-const recvPlaceholder = document.getElementById("recv-placeholder");
-const recvSignal = document.getElementById("recv-signal");
-const recvBar = document.getElementById("recv-bar");
-const saveBtn = document.getElementById("save-btn");
-const incomingActions = document.getElementById("incoming-actions");
-const acceptBtn = document.getElementById("accept-btn");
-const declineBtn = document.getElementById("decline-btn");
-const recvVideo = document.getElementById("recv-webcam");
+const startReceiverBtn = document.getElementById("start-receiver-btn");
+
+// Full-Screen Stage UI
+const stage = document.getElementById("fullscreen-stage");
+const stagePhoto = document.getElementById("stage-photo");
+const stageEmpty = document.getElementById("stage-empty");
+const exitStageBtn = document.getElementById("exit-stage-btn");
+const changePhotoBtn = document.getElementById("change-photo-btn");
+const savePhotoBtn = document.getElementById("save-photo-btn");
+const stagePill = document.getElementById("stage-pill");
+const stageBar = document.getElementById("stage-bar");
+const hiddenCam = document.getElementById("hidden-cam");
 
 // State
+let mode = "send"; // "send" | "receive"
 let peer = null;
 let conn = null;
 let selectedFile = null;
 let handLandmarker = null;
+let camStream = null;
+let camRunning = false;
+let lastVideoTime = -1;
+let wakeLock = null;
 
-// Sender state
-let senderCamRunning = false;
-let holdStart = null;
-let waitingForCatch = false;
-let waitTimeout = null;
-let lastSenderTime = -1;
-const HOLD_MS = 1200;
+// Sender grab state (OPEN_HAND -> FIST)
+let sawOpenHandAt = null;
+let isSending = false;
+let sendCooldown = false;
+const GESTURE_WINDOW_MS = 2800;
 const CHUNK_SIZE = 64 * 1024;
 
-// Receiver state
-let receiverCamRunning = false;
-let pendingReady = null;
-let sawFistAt = null;
-let lastRecvTime = -1;
+// Receiver pre-load & instant reveal state (FIST -> OPEN_HAND)
 let incomingChunks = [];
 let incomingMeta = null;
-const FIST_WINDOW_MS = 3500;
+let preloadedUrl = null;
+let preloadedName = null;
+let revealWhenFinished = false;
+let sawFistAt = null;
 
-// Tab switching
+// Tabs
 tabSend.onclick = () => {
+  mode = "send";
   tabSend.classList.add("active");
   tabReceive.classList.remove("active");
   sendPanel.classList.remove("hidden");
@@ -72,13 +71,14 @@ tabSend.onclick = () => {
 };
 
 tabReceive.onclick = () => {
+  mode = "receive";
   tabReceive.classList.add("active");
   tabSend.classList.remove("active");
   receivePanel.classList.remove("hidden");
   sendPanel.classList.add("hidden");
 };
 
-// PeerJS setup
+// PeerJS
 function initPeer() {
   const shortId = "GFT-" + Math.floor(1000 + Math.random() * 9000);
   peer = new Peer(shortId);
@@ -90,8 +90,11 @@ function initPeer() {
 
   peer.on("connection", (incomingConn) => {
     conn = incomingConn;
-    setupConnectionHandlers(conn);
+    setupConnection(conn);
     statusEl.textContent = "Paired with sender!";
+    if (!stage.classList.contains("hidden")) {
+      stagePill.textContent = "Paired — waiting for grab";
+    }
   });
 
   peer.on("error", (err) => {
@@ -99,195 +102,184 @@ function initPeer() {
   });
 }
 
-function setupConnectionHandlers(connection) {
+function setupConnection(connection) {
   connection.on("open", () => {
     statusEl.textContent = "Paired and ready!";
-    updateSendButton();
+    updateSenderButton();
   });
 
-  connection.on("data", async (data) => {
-    if (data.type === "ready-to-send") {
-      pendingReady = data;
-      sawFistAt = null;
-      recvPlaceholder.textContent = "Photo ready! Make a FIST, then OPEN HAND to receive.";
-      recvSignal.textContent = "Ready to catch";
-      recvSignal.classList.remove("hidden");
-      incomingActions.classList.remove("hidden");
-      statusEl.textContent = "Photo waiting — open your fist to receive!";
-    } else if (data.type === "catch-now") {
-      clearTimeout(waitTimeout);
-      if (!selectedFile) return;
-      gestureSignal.textContent = "Sending photo...";
-      await sendFileInChunks(selectedFile);
-      waitingForCatch = false;
-    } else if (data.type === "file-start") {
+  connection.on("data", (data) => {
+    // Receiver: silently pre-load incoming photo chunks in memory
+    if (data.type === "file-start") {
       incomingMeta = data;
       incomingChunks = [];
-      recvBar.style.width = "0%";
-      recvSignal.textContent = "Receiving 0%";
-      statusEl.textContent = "Receiving photo...";
+      preloadedUrl = null;
+      revealWhenFinished = false;
+      stageBar.style.width = "0%";
+      stagePill.textContent = "Incoming...";
     } else if (data.type === "file-chunk") {
       incomingChunks.push(data.chunk);
       if (incomingMeta && incomingMeta.totalChunks) {
         const pct = Math.round((incomingChunks.length / incomingMeta.totalChunks) * 100);
-        recvBar.style.width = pct + "%";
-        recvSignal.textContent = `Receiving ${pct}%`;
+        stageBar.style.width = pct + "%";
       }
     } else if (data.type === "file-end") {
       if (!incomingMeta) return;
       const blob = new Blob(incomingChunks, { type: incomingMeta.mime });
-      displayReceivedPhoto(blob, incomingMeta.name);
-      incomingActions.classList.add("hidden");
-      recvSignal.textContent = "Photo Received";
-      recvBar.style.width = "100%";
+      preloadedUrl = URL.createObjectURL(blob);
+      preloadedName = incomingMeta.name || "photo.jpg";
       incomingChunks = [];
       incomingMeta = null;
-      pendingReady = null;
-      sawFistAt = null;
-      statusEl.textContent = "Photo received!";
-    } else if (data.type === "photo-declined") {
-      clearTimeout(waitTimeout);
-      waitingForCatch = false;
-      gestureSignal.textContent = "Declined";
-      holdBar.style.width = "0%";
-      statusEl.textContent = "Receiver declined the transfer.";
+      stageBar.style.width = "100%";
+
+      if (revealWhenFinished) {
+        revealPreloadedPhoto();
+      } else {
+        stagePill.textContent = "Photo ready — open fist to show";
+      }
+    } else if (data.type === "revealed-ack") {
+      stagePill.textContent = "Opened on 2nd device!";
     }
   });
 
   connection.on("close", () => {
     statusEl.textContent = "Disconnected";
     conn = null;
-    waitingForCatch = false;
-    updateSendButton();
+    updateSenderButton();
   });
 }
 
-async function sendFileInChunks(file) {
-  const buffer = await file.arrayBuffer();
+// Sender: Pair & Pick Photo
+connectBtn.onclick = () => {
+  const code = peerCodeInput.value.trim().toUpperCase();
+  if (!code) return;
+  statusEl.textContent = `Pairing with ${code}...`;
+  conn = peer.connect(code, { reliable: true });
+  setupConnection(conn);
+};
+
+photoInput.onchange = () => {
+  selectedFile = photoInput.files[0] || null;
+  if (selectedFile) {
+    fileInfo.textContent = `Selected: ${selectedFile.name}`;
+    if (!stage.classList.contains("hidden") && mode === "send") {
+      showSenderPhoto();
+    }
+  } else {
+    fileInfo.textContent = "No photo selected yet.";
+  }
+  updateSenderButton();
+};
+
+function updateSenderButton() {
+  startSenderBtn.disabled = !(conn && conn.open && selectedFile);
+}
+
+function showSenderPhoto() {
+  stagePhoto.src = URL.createObjectURL(selectedFile);
+  stagePhoto.classList.remove("hidden", "grabbed");
+  stageEmpty.classList.add("hidden");
+  stageBar.style.width = "0%";
+  stagePill.textContent = "Close fist to grab & send";
+}
+
+// Enter Full-Screen Mode
+startSenderBtn.onclick = async () => {
+  mode = "send";
+  setupScreen.classList.add("hidden");
+  stage.classList.remove("hidden");
+  changePhotoBtn.classList.remove("hidden");
+  savePhotoBtn.classList.add("hidden");
+  showSenderPhoto();
+  await startBackgroundSensor();
+};
+
+startReceiverBtn.onclick = async () => {
+  mode = "receive";
+  setupScreen.classList.add("hidden");
+  stage.classList.remove("hidden");
+  changePhotoBtn.classList.add("hidden");
+  savePhotoBtn.classList.add("hidden");
+  stagePhoto.classList.add("hidden");
+  stageEmpty.classList.remove("hidden");
+  stageEmpty.textContent = "Waiting for photo...";
+  stageBar.style.width = "0%";
+  stagePill.textContent = conn && conn.open ? "Paired — waiting for grab" : "Waiting to pair...";
+  await startBackgroundSensor();
+};
+
+changePhotoBtn.onclick = () => photoInput.click();
+
+exitStageBtn.onclick = () => {
+  stopBackgroundSensor();
+  stage.classList.add("hidden");
+  setupScreen.classList.remove("hidden");
+};
+
+// Sender: Immediately pre-transfer chunks when fist closes
+async function grabAndPreTransfer() {
+  if (!conn || !conn.open || !selectedFile || isSending) return;
+  isSending = true;
+  sendCooldown = true;
+  stagePhoto.classList.add("grabbed");
+  stagePill.textContent = "Grabbed! Sending...";
+
+  const buffer = await selectedFile.arrayBuffer();
   const totalChunks = Math.ceil(buffer.byteLength / CHUNK_SIZE);
 
   conn.send({
     type: "file-start",
-    name: file.name,
-    mime: file.type || "image/jpeg",
-    size: file.size,
+    name: selectedFile.name,
+    mime: selectedFile.type || "image/jpeg",
+    size: selectedFile.size,
     totalChunks
   });
 
   for (let i = 0; i < totalChunks; i++) {
     const start = i * CHUNK_SIZE;
     const end = Math.min(start + CHUNK_SIZE, buffer.byteLength);
-    conn.send({
-      type: "file-chunk",
-      chunk: buffer.slice(start, end)
-    });
+    conn.send({ type: "file-chunk", chunk: buffer.slice(start, end) });
     const pct = Math.round(((i + 1) / totalChunks) * 100);
-    holdBar.style.width = pct + "%";
-    gestureSignal.textContent = `Sending ${pct}%`;
-    if (i % 8 === 0) await new Promise((r) => setTimeout(r, 15));
+    stageBar.style.width = pct + "%";
+    if (i % 8 === 0) await new Promise((r) => setTimeout(r, 12));
   }
 
   conn.send({ type: "file-end" });
-  gestureSignal.textContent = "Sent!";
-  statusEl.textContent = "Photo delivered!";
+  stagePill.textContent = "Sent! Open fist on 2nd device";
+  isSending = false;
+
+  setTimeout(() => {
+    stagePhoto.classList.remove("grabbed");
+    sendCooldown = false;
+  }, 2500);
 }
 
-// Sender: Pair
-connectBtn.onclick = () => {
-  const code = peerCodeInput.value.trim().toUpperCase();
-  if (!code) return;
-  statusEl.textContent = `Pairing with ${code}...`;
-  conn = peer.connect(code, { reliable: true });
-  setupConnectionHandlers(conn);
-};
+// Receiver: Instantly display already-buffered photo
+function revealPreloadedPhoto() {
+  if (!preloadedUrl) return;
+  stagePhoto.src = preloadedUrl;
+  stagePhoto.classList.remove("hidden", "pop-in");
+  void stagePhoto.offsetWidth; // restart animation
+  stagePhoto.classList.add("pop-in");
+  stageEmpty.classList.add("hidden");
 
-// Sender: Pick photo and show it on screen
-photoInput.onchange = () => {
-  selectedFile = photoInput.files[0] || null;
-  if (selectedFile) {
-    senderPreview.src = URL.createObjectURL(selectedFile);
-    senderPreview.classList.remove("hidden");
-    senderPlaceholder.classList.add("hidden");
-  } else {
-    senderPreview.classList.add("hidden");
-    senderPlaceholder.classList.remove("hidden");
-  }
-  updateSendButton();
-};
+  savePhotoBtn.href = preloadedUrl;
+  savePhotoBtn.download = preloadedName || "photo.jpg";
+  savePhotoBtn.classList.remove("hidden");
 
-function updateSendButton() {
-  manualSendBtn.disabled = !(conn && conn.open && selectedFile);
-}
+  stagePill.textContent = "Photo Opened";
+  stageBar.style.width = "0%";
 
-// Sender: Ready signal (waits for 2nd device)
-function sendReadySignal() {
-  if (!conn || !conn.open) {
-    statusEl.textContent = "Pair with the 2nd device first.";
-    return;
-  }
-  if (!selectedFile) {
-    statusEl.textContent = "Select a photo first.";
-    return;
-  }
-  waitingForCatch = true;
-  conn.send({
-    type: "ready-to-send",
-    name: selectedFile.name,
-    size: selectedFile.size
-  });
-  gestureSignal.textContent = "Gesture done — waiting for 2nd device";
-  gestureSignal.classList.remove("hidden");
-  statusEl.textContent = "Waiting for 2nd device to open fist...";
-
-  clearTimeout(waitTimeout);
-  waitTimeout = setTimeout(() => {
-    if (waitingForCatch) {
-      waitingForCatch = false;
-      gestureSignal.textContent = "Timed out — show hand again";
-      holdBar.style.width = "0%";
-    }
-  }, 15000);
-}
-
-manualSendBtn.onclick = sendReadySignal;
-
-// Receiver: Trigger catch
-function triggerCatch() {
-  if (!pendingReady || !conn || !conn.open) return;
-  conn.send({ type: "catch-now" });
-  recvSignal.textContent = "Catch detected! Loading...";
-  statusEl.textContent = "Downloading photo...";
-  pendingReady = null;
+  if (conn && conn.open) conn.send({ type: "revealed-ack" });
+  preloadedUrl = null;
+  revealWhenFinished = false;
   sawFistAt = null;
 }
 
-acceptBtn.onclick = triggerCatch;
-
-declineBtn.onclick = () => {
-  if (conn && conn.open) conn.send({ type: "photo-declined" });
-  incomingActions.classList.add("hidden");
-  pendingReady = null;
-  sawFistAt = null;
-  recvSignal.textContent = "Declined";
-  statusEl.textContent = "Transfer declined.";
-};
-
-function displayReceivedPhoto(blob, name) {
-  const url = URL.createObjectURL(blob);
-  receivedImg.src = url;
-  receivedImg.classList.remove("hidden");
-  recvPlaceholder.classList.add("hidden");
-
-  saveBtn.href = url;
-  saveBtn.download = name || "received-photo.jpg";
-  saveBtn.classList.remove("hidden");
-}
-
-// MediaPipe Hand Landmarker
-async function loadHandLandmarker(signalEl) {
+// MediaPipe Background Sensor
+async function loadHandLandmarker() {
   if (handLandmarker) return;
-  signalEl.textContent = "Loading gesture sensor...";
-  signalEl.classList.remove("hidden");
+  stagePill.textContent = "Starting gesture sensor...";
   const vision = await FilesetResolver.forVisionTasks(
     "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
   );
@@ -325,105 +317,85 @@ function classifyGesture(lm) {
   return "OTHER";
 }
 
-// Start Sender Background Sensor
-cameraBtn.onclick = async () => {
-  if (senderCamRunning) return;
-  cameraBtn.disabled = true;
+async function startBackgroundSensor() {
   try {
-    await loadHandLandmarker(gestureSignal);
-    const stream = await navigator.mediaDevices.getUserMedia({
+    if ("wakeLock" in navigator) {
+      wakeLock = await navigator.wakeLock.request("screen").catch(() => null);
+    }
+    await loadHandLandmarker();
+    camStream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: "user" },
       audio: false
     });
-    video.srcObject = stream;
-    await video.play();
-    senderCamRunning = true;
-    cameraBtn.textContent = "Gesture Sensor Active";
-    gestureSignal.textContent = "Sensor Active — Show Hand";
-    senderDetectLoop();
+    hiddenCam.srcObject = camStream;
+    await hiddenCam.play();
+    camRunning = true;
+    stagePill.textContent =
+      mode === "send" ? "Close fist to grab & send" : "Sensor ready";
+    detectLoop();
   } catch (err) {
-    cameraBtn.disabled = false;
-    gestureSignal.textContent = "Sensor Error";
-    statusEl.textContent = "Camera error: " + err.message;
+    stagePill.textContent = "Camera error: " + err.message;
   }
-};
-
-function senderDetectLoop() {
-  if (!senderCamRunning) return;
-  if (video.readyState >= 2 && video.currentTime !== lastSenderTime) {
-    lastSenderTime = video.currentTime;
-    const now = performance.now();
-    try {
-      const result = handLandmarker.detectForVideo(video, now);
-      if (result.landmarks && result.landmarks.length > 0) {
-        const gesture = classifyGesture(result.landmarks[0]);
-        if (gesture === "OPEN_HAND" && !waitingForCatch && conn && conn.open && selectedFile) {
-          if (!holdStart) holdStart = now;
-          const pct = Math.min(100, ((now - holdStart) / HOLD_MS) * 100);
-          holdBar.style.width = pct + "%";
-          gestureSignal.textContent = "Hold steady...";
-
-          if (now - holdStart >= HOLD_MS) {
-            holdStart = null;
-            holdBar.style.width = "100%";
-            sendReadySignal();
-          }
-        } else if (!waitingForCatch) {
-          holdStart = null;
-          holdBar.style.width = "0%";
-          gestureSignal.textContent = "Sensor Active — Show Open Hand";
-        }
-      } else if (!waitingForCatch) {
-        holdStart = null;
-        holdBar.style.width = "0%";
-      }
-    } catch {}
-  }
-  requestAnimationFrame(senderDetectLoop);
 }
 
-// Start Receiver Background Sensor
-recvCameraBtn.onclick = async () => {
-  if (receiverCamRunning) return;
-  recvCameraBtn.disabled = true;
-  try {
-    await loadHandLandmarker(recvSignal);
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "user" },
-      audio: false
-    });
-    recvVideo.srcObject = stream;
-    await recvVideo.play();
-    receiverCamRunning = true;
-    recvCameraBtn.textContent = "Gesture Sensor Active";
-    recvSignal.textContent = "Sensor Active";
-    receiverDetectLoop();
-  } catch (err) {
-    recvCameraBtn.disabled = false;
-    recvSignal.textContent = "Sensor Error";
-    statusEl.textContent = "Camera error: " + err.message;
+function stopBackgroundSensor() {
+  camRunning = false;
+  if (camStream) {
+    camStream.getTracks().forEach((t) => t.stop());
+    camStream = null;
   }
-};
+  if (wakeLock) {
+    wakeLock.release().catch(() => {});
+    wakeLock = null;
+  }
+}
 
-function receiverDetectLoop() {
-  if (!receiverCamRunning) return;
-  if (recvVideo.readyState >= 2 && recvVideo.currentTime !== lastRecvTime) {
-    lastRecvTime = recvVideo.currentTime;
+function detectLoop() {
+  if (!camRunning) return;
+  if (hiddenCam.readyState >= 2 && hiddenCam.currentTime !== lastVideoTime) {
+    lastVideoTime = hiddenCam.currentTime;
     const now = performance.now();
     try {
-      const result = handLandmarker.detectForVideo(recvVideo, now);
-      if (result.landmarks && result.landmarks.length > 0 && pendingReady) {
+      const result = handLandmarker.detectForVideo(hiddenCam, now);
+      if (result.landmarks && result.landmarks.length > 0) {
         const gesture = classifyGesture(result.landmarks[0]);
-        if (gesture === "FIST") {
-          sawFistAt = now;
-          recvSignal.textContent = "Fist detected — now open hand!";
-        } else if (gesture === "OPEN_HAND" && sawFistAt && now - sawFistAt <= FIST_WINDOW_MS) {
-          triggerCatch();
+
+        // SENDER: OPEN_HAND -> FIST (grab & pre-transfer immediately)
+        if (mode === "send" && !sendCooldown && !isSending) {
+          if (gesture === "OPEN_HAND") {
+            sawOpenHandAt = now;
+          } else if (
+            gesture === "FIST" &&
+            sawOpenHandAt &&
+            now - sawOpenHandAt <= GESTURE_WINDOW_MS
+          ) {
+            sawOpenHandAt = null;
+            grabAndPreTransfer();
+          }
+        }
+
+        // RECEIVER: FIST -> OPEN_HAND (instant reveal)
+        if (mode === "receive") {
+          if (gesture === "FIST") {
+            sawFistAt = now;
+          } else if (
+            gesture === "OPEN_HAND" &&
+            sawFistAt &&
+            now - sawFistAt <= GESTURE_WINDOW_MS
+          ) {
+            sawFistAt = null;
+            if (preloadedUrl) {
+              revealPreloadedPhoto();
+            } else if (incomingMeta) {
+              revealWhenFinished = true;
+              stagePill.textContent = "Opening...";
+            }
+          }
         }
       }
     } catch {}
   }
-  requestAnimationFrame(receiverDetectLoop);
+  requestAnimationFrame(detectLoop);
 }
 
 initPeer();
