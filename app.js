@@ -7,6 +7,9 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 
+// Hidden prefix so user only sees/types a 4-digit number
+const PEER_PREFIX = "anilgft2026-";
+
 // Setup UI
 const setupScreen = document.getElementById("setup-screen");
 const statusEl = document.getElementById("status");
@@ -32,14 +35,14 @@ const exitStageBtn = document.getElementById("exit-stage-btn");
 const changePhotoBtn = document.getElementById("change-photo-btn");
 const savePhotoBtn = document.getElementById("save-photo-btn");
 const stagePill = document.getElementById("stage-pill");
-const stageBar = document.getElementById("stage-bar");
 const hiddenCam = document.getElementById("hidden-cam");
 
 // State
-let mode = "send"; // "send" | "receive"
+let mode = "send";
 let peer = null;
 let conn = null;
 let selectedFile = null;
+let compressedCache = null; // Pre-compressed ArrayBuffer for instant sending
 let handLandmarker = null;
 let camStream = null;
 let camRunning = false;
@@ -51,7 +54,7 @@ let sawOpenHandAt = null;
 let isSending = false;
 let sendCooldown = false;
 const GESTURE_WINDOW_MS = 2800;
-const CHUNK_SIZE = 64 * 1024;
+const CHUNK_SIZE = 128 * 1024; // 128 KB chunks for fast transfer
 
 // Receiver pre-load & instant reveal state (FIST -> OPEN_HAND)
 let incomingChunks = [];
@@ -60,6 +63,15 @@ let preloadedUrl = null;
 let preloadedName = null;
 let revealWhenFinished = false;
 let sawFistAt = null;
+
+function setPill(text) {
+  if (!text) {
+    stagePill.classList.add("hidden");
+  } else {
+    stagePill.textContent = text;
+    stagePill.classList.remove("hidden");
+  }
+}
 
 // Tabs
 tabSend.onclick = () => {
@@ -78,23 +90,20 @@ tabReceive.onclick = () => {
   sendPanel.classList.add("hidden");
 };
 
-// PeerJS
+// PeerJS with 4-digit display code
 function initPeer() {
-  const shortId = "GFT-" + Math.floor(1000 + Math.random() * 9000);
-  peer = new Peer(shortId);
+  const fourDigit = String(Math.floor(1000 + Math.random() * 9000));
+  peer = new Peer(PEER_PREFIX + fourDigit);
 
-  peer.on("open", (id) => {
-    myCodeEl.textContent = id;
+  peer.on("open", () => {
+    myCodeEl.textContent = fourDigit;
     statusEl.textContent = "Ready to pair";
   });
 
   peer.on("connection", (incomingConn) => {
     conn = incomingConn;
     setupConnection(conn);
-    statusEl.textContent = "Paired with sender!";
-    if (!stage.classList.contains("hidden")) {
-      stagePill.textContent = "Paired — waiting for grab";
-    }
+    statusEl.textContent = "Paired!";
   });
 
   peer.on("error", (err) => {
@@ -104,25 +113,18 @@ function initPeer() {
 
 function setupConnection(connection) {
   connection.on("open", () => {
-    statusEl.textContent = "Paired and ready!";
+    statusEl.textContent = "Paired!";
     updateSenderButton();
   });
 
   connection.on("data", (data) => {
-    // Receiver: silently pre-load incoming photo chunks in memory
     if (data.type === "file-start") {
       incomingMeta = data;
       incomingChunks = [];
       preloadedUrl = null;
       revealWhenFinished = false;
-      stageBar.style.width = "0%";
-      stagePill.textContent = "Incoming...";
     } else if (data.type === "file-chunk") {
       incomingChunks.push(data.chunk);
-      if (incomingMeta && incomingMeta.totalChunks) {
-        const pct = Math.round((incomingChunks.length / incomingMeta.totalChunks) * 100);
-        stageBar.style.width = pct + "%";
-      }
     } else if (data.type === "file-end") {
       if (!incomingMeta) return;
       const blob = new Blob(incomingChunks, { type: incomingMeta.mime });
@@ -130,15 +132,12 @@ function setupConnection(connection) {
       preloadedName = incomingMeta.name || "photo.jpg";
       incomingChunks = [];
       incomingMeta = null;
-      stageBar.style.width = "100%";
 
       if (revealWhenFinished) {
         revealPreloadedPhoto();
       } else {
-        stagePill.textContent = "Photo ready — open fist to show";
+        setPill("Open your fist");
       }
-    } else if (data.type === "revealed-ack") {
-      stagePill.textContent = "Opened on 2nd device!";
     }
   });
 
@@ -149,22 +148,68 @@ function setupConnection(connection) {
   });
 }
 
-// Sender: Pair & Pick Photo
+// Fast image compression (max 1600px, JPEG 0.82) for near-instant transfer
+function compressImage(file) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const maxDim = 1600;
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width > height) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+      }
+      const cnv = document.createElement("canvas");
+      cnv.width = width;
+      cnv.height = height;
+      cnv.getContext("2d").drawImage(img, 0, 0, width, height);
+      cnv.toBlob(
+        async (blob) => {
+          const buffer = await blob.arrayBuffer();
+          resolve({ buffer, mime: "image/jpeg", name: file.name });
+        },
+        "image/jpeg",
+        0.82
+      );
+    };
+    img.onerror = async () => {
+      URL.revokeObjectURL(url);
+      const buffer = await file.arrayBuffer();
+      resolve({ buffer, mime: file.type || "image/jpeg", name: file.name });
+    };
+    img.src = url;
+  });
+}
+
+// Sender: Pair with 4-digit code
 connectBtn.onclick = () => {
-  const code = peerCodeInput.value.trim().toUpperCase();
-  if (!code) return;
-  statusEl.textContent = `Pairing with ${code}...`;
-  conn = peer.connect(code, { reliable: true });
+  const digits = peerCodeInput.value.replace(/\D/g, "").slice(0, 4);
+  if (digits.length !== 4) {
+    statusEl.textContent = "Enter a 4-digit code";
+    return;
+  }
+  statusEl.textContent = `Pairing with ${digits}...`;
+  conn = peer.connect(PEER_PREFIX + digits, { reliable: true });
   setupConnection(conn);
 };
 
-photoInput.onchange = () => {
+// Sender: Pick photo and pre-compress immediately so grab is instant
+photoInput.onchange = async () => {
   selectedFile = photoInput.files[0] || null;
+  compressedCache = null;
   if (selectedFile) {
     fileInfo.textContent = `Selected: ${selectedFile.name}`;
     if (!stage.classList.contains("hidden") && mode === "send") {
       showSenderPhoto();
     }
+    compressedCache = await compressImage(selectedFile);
   } else {
     fileInfo.textContent = "No photo selected yet.";
   }
@@ -179,8 +224,7 @@ function showSenderPhoto() {
   stagePhoto.src = URL.createObjectURL(selectedFile);
   stagePhoto.classList.remove("hidden", "grabbed");
   stageEmpty.classList.add("hidden");
-  stageBar.style.width = "0%";
-  stagePill.textContent = "Close fist to grab & send";
+  setPill("Close your fist");
 }
 
 // Enter Full-Screen Mode
@@ -201,10 +245,8 @@ startReceiverBtn.onclick = async () => {
   changePhotoBtn.classList.add("hidden");
   savePhotoBtn.classList.add("hidden");
   stagePhoto.classList.add("hidden");
-  stageEmpty.classList.remove("hidden");
-  stageEmpty.textContent = "Waiting for photo...";
-  stageBar.style.width = "0%";
-  stagePill.textContent = conn && conn.open ? "Paired — waiting for grab" : "Waiting to pair...";
+  stageEmpty.classList.add("hidden");
+  setPill(preloadedUrl ? "Open your fist" : "");
   await startBackgroundSensor();
 };
 
@@ -216,42 +258,36 @@ exitStageBtn.onclick = () => {
   setupScreen.classList.remove("hidden");
 };
 
-// Sender: Immediately pre-transfer chunks when fist closes
+// Sender: Instant pre-transfer when fist closes
 async function grabAndPreTransfer() {
   if (!conn || !conn.open || !selectedFile || isSending) return;
   isSending = true;
   sendCooldown = true;
   stagePhoto.classList.add("grabbed");
-  stagePill.textContent = "Grabbed! Sending...";
 
-  const buffer = await selectedFile.arrayBuffer();
+  const payload = compressedCache || (await compressImage(selectedFile));
+  const { buffer, mime, name } = payload;
   const totalChunks = Math.ceil(buffer.byteLength / CHUNK_SIZE);
 
-  conn.send({
-    type: "file-start",
-    name: selectedFile.name,
-    mime: selectedFile.type || "image/jpeg",
-    size: selectedFile.size,
-    totalChunks
-  });
+  conn.send({ type: "file-start", name, mime, totalChunks });
 
   for (let i = 0; i < totalChunks; i++) {
     const start = i * CHUNK_SIZE;
     const end = Math.min(start + CHUNK_SIZE, buffer.byteLength);
     conn.send({ type: "file-chunk", chunk: buffer.slice(start, end) });
-    const pct = Math.round(((i + 1) / totalChunks) * 100);
-    stageBar.style.width = pct + "%";
-    if (i % 8 === 0) await new Promise((r) => setTimeout(r, 12));
+    // Only pause if WebRTC send buffer is getting full
+    if (conn.dataChannel && conn.dataChannel.bufferedAmount > 512 * 1024) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
   }
 
   conn.send({ type: "file-end" });
-  stagePill.textContent = "Sent! Open fist on 2nd device";
   isSending = false;
 
   setTimeout(() => {
     stagePhoto.classList.remove("grabbed");
     sendCooldown = false;
-  }, 2500);
+  }, 2000);
 }
 
 // Receiver: Instantly display already-buffered photo
@@ -259,7 +295,7 @@ function revealPreloadedPhoto() {
   if (!preloadedUrl) return;
   stagePhoto.src = preloadedUrl;
   stagePhoto.classList.remove("hidden", "pop-in");
-  void stagePhoto.offsetWidth; // restart animation
+  void stagePhoto.offsetWidth;
   stagePhoto.classList.add("pop-in");
   stageEmpty.classList.add("hidden");
 
@@ -267,10 +303,7 @@ function revealPreloadedPhoto() {
   savePhotoBtn.download = preloadedName || "photo.jpg";
   savePhotoBtn.classList.remove("hidden");
 
-  stagePill.textContent = "Photo Opened";
-  stageBar.style.width = "0%";
-
-  if (conn && conn.open) conn.send({ type: "revealed-ack" });
+  setPill("");
   preloadedUrl = null;
   revealWhenFinished = false;
   sawFistAt = null;
@@ -279,7 +312,6 @@ function revealPreloadedPhoto() {
 // MediaPipe Background Sensor
 async function loadHandLandmarker() {
   if (handLandmarker) return;
-  stagePill.textContent = "Starting gesture sensor...";
   const vision = await FilesetResolver.forVisionTasks(
     "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
   );
@@ -330,11 +362,10 @@ async function startBackgroundSensor() {
     hiddenCam.srcObject = camStream;
     await hiddenCam.play();
     camRunning = true;
-    stagePill.textContent =
-      mode === "send" ? "Close fist to grab & send" : "Sensor ready";
+    if (mode === "send") setPill("Close your fist");
     detectLoop();
   } catch (err) {
-    stagePill.textContent = "Camera error: " + err.message;
+    setPill("Camera error");
   }
 }
 
@@ -360,7 +391,7 @@ function detectLoop() {
       if (result.landmarks && result.landmarks.length > 0) {
         const gesture = classifyGesture(result.landmarks[0]);
 
-        // SENDER: OPEN_HAND -> FIST (grab & pre-transfer immediately)
+        // SENDER: OPEN_HAND -> FIST
         if (mode === "send" && !sendCooldown && !isSending) {
           if (gesture === "OPEN_HAND") {
             sawOpenHandAt = now;
@@ -374,7 +405,7 @@ function detectLoop() {
           }
         }
 
-        // RECEIVER: FIST -> OPEN_HAND (instant reveal)
+        // RECEIVER: FIST -> OPEN_HAND
         if (mode === "receive") {
           if (gesture === "FIST") {
             sawFistAt = now;
@@ -388,7 +419,6 @@ function detectLoop() {
               revealPreloadedPhoto();
             } else if (incomingMeta) {
               revealWhenFinished = true;
-              stagePill.textContent = "Opening...";
             }
           }
         }
