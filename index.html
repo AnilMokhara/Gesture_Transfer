@@ -24,55 +24,61 @@
 
     <!-- SENDER VIEW -->
     <section id="send-panel" class="card">
-      <label class="field-label" for="peer-code-input">1. Enter Receiver Code</label>
+      <label class="field-label" for="peer-code-input">1. Pair with Receiver</label>
       <div class="row">
         <input id="peer-code-input" type="text" placeholder="e.g. GFT-4821" autocomplete="off" />
         <button id="connect-btn" class="btn primary">Pair</button>
       </div>
 
-      <label class="field-label" for="photo-input">2. Pick a Photo</label>
+      <label class="field-label" for="photo-input">2. Select Photo</label>
       <input id="photo-input" type="file" accept="image/*" />
-      <p id="file-info" class="hint">No photo selected yet.</p>
 
-      <label class="field-label">3. Hold OPEN_HAND (1.5s) to Ready Transfer</label>
-      <button id="camera-btn" class="btn secondary">Start Sender Camera</button>
-
-      <div class="camera-box">
-        <video id="webcam" autoplay playsinline muted></video>
-        <canvas id="overlay"></canvas>
-        <div id="gesture-badge" class="badge">CAMERA OFF</div>
+      <!-- Photo Preview (replaces camera view) -->
+      <div class="photo-stage">
+        <img id="sender-preview" class="stage-img hidden" alt="Selected photo" />
+        <p id="sender-placeholder" class="placeholder">Your selected photo will appear here</p>
+        <div id="gesture-signal" class="signal-pill hidden">Sensor Off</div>
       </div>
 
+      <!-- Loading / Hold Bar -->
       <div class="progress-wrap">
         <div id="hold-bar" class="progress-bar"></div>
       </div>
+
+      <button id="camera-btn" class="btn secondary">Enable Gesture Sensor</button>
       <button id="manual-send-btn" class="btn outline" disabled>Or Tap to Ready Manually</button>
+
+      <!-- Invisible background camera -->
+      <video id="webcam" class="hidden-cam" autoplay playsinline muted></video>
     </section>
 
     <!-- RECEIVER VIEW -->
     <section id="receive-panel" class="card hidden">
       <p class="field-label">1. Your Pairing Code</p>
       <div id="my-code" class="code-box">Generating...</div>
-      <p class="hint">Enter this code on the sender's phone to pair.</p>
 
-      <label class="field-label">2. Catch Photo with FIST → OPEN_HAND</label>
-      <button id="recv-camera-btn" class="btn secondary">Start Receiver Camera</button>
+      <button id="recv-camera-btn" class="btn secondary">Enable Gesture Sensor</button>
 
-      <div class="camera-box">
-        <video id="recv-webcam" autoplay playsinline muted></video>
-        <canvas id="recv-overlay"></canvas>
-        <div id="recv-gesture-badge" class="badge">CAMERA OFF</div>
+      <!-- Received Photo Stage (replaces camera view) -->
+      <div class="photo-stage">
+        <img id="received-img" class="stage-img hidden" alt="Received photo" />
+        <p id="recv-placeholder" class="placeholder">Waiting for photo...</p>
+        <div id="recv-signal" class="signal-pill hidden">Sensor Off</div>
       </div>
 
-      <div id="incoming-box" class="incoming hidden">
-        <p id="incoming-text">Photo ready! Make a FIST, then OPEN_HAND to catch it.</p>
-        <div class="row">
-          <button id="accept-btn" class="btn primary">Catch Manually</button>
-          <button id="decline-btn" class="btn danger">Decline</button>
-        </div>
+      <div class="progress-wrap">
+        <div id="recv-bar" class="progress-bar"></div>
       </div>
 
-      <div id="received-gallery" class="gallery"></div>
+      <a id="save-btn" class="btn primary hidden" download>Save Photo</a>
+
+      <div id="incoming-actions" class="row hidden">
+        <button id="accept-btn" class="btn outline">Catch Manually</button>
+        <button id="decline-btn" class="btn danger">Decline</button>
+      </div>
+
+      <!-- Invisible background camera -->
+      <video id="recv-webcam" class="hidden-cam" autoplay playsinline muted></video>
     </section>
   </main>
 
