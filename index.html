@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#020617" />
   <title>Gesture Photo Transfer</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
@@ -11,76 +11,70 @@
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body>
-  <header>
-    <h1>Gesture Photo Transfer</h1>
-    <p id="status" class="status">Connecting to pairing network...</p>
-  </header>
+  <!-- SETUP SCREEN (hides automatically in Full-Screen Mode) -->
+  <div id="setup-screen">
+    <header>
+      <h1>Gesture Photo Transfer</h1>
+      <p id="status" class="status">Connecting to pairing network...</p>
+    </header>
 
-  <main>
-    <div class="tabs">
-      <button id="tab-send" class="tab active">Send Photo</button>
-      <button id="tab-receive" class="tab">Receive Photo</button>
+    <main>
+      <div class="tabs">
+        <button id="tab-send" class="tab active">Send Photo</button>
+        <button id="tab-receive" class="tab">Receive Photo</button>
+      </div>
+
+      <!-- SENDER SETUP -->
+      <section id="send-panel" class="card">
+        <label class="field-label" for="peer-code-input">1. Enter Receiver Code</label>
+        <div class="row">
+          <input id="peer-code-input" type="text" placeholder="e.g. GFT-4821" autocomplete="off" />
+          <button id="connect-btn" class="btn primary">Pair</button>
+        </div>
+
+        <label class="field-label" for="photo-input">2. Pick a Photo</label>
+        <input id="photo-input" type="file" accept="image/*" />
+        <p id="file-info" class="hint">No photo selected yet.</p>
+
+        <button id="start-sender-btn" class="btn secondary" disabled>Open Full-Screen Photo</button>
+      </section>
+
+      <!-- RECEIVER SETUP -->
+      <section id="receive-panel" class="card hidden">
+        <p class="field-label">1. Your Pairing Code</p>
+        <div id="my-code" class="code-box">Generating...</div>
+        <p class="hint">Enter this code on the sender's phone, then open full-screen mode.</p>
+
+        <button id="start-receiver-btn" class="btn secondary">Open Full-Screen Receiver</button>
+      </section>
+    </main>
+  </div>
+
+  <!-- FULL-SCREEN PHOTO STAGE (No camera preview, only photo + minimal signal) -->
+  <div id="fullscreen-stage" class="stage hidden">
+    <img id="stage-photo" class="stage-photo hidden" alt="Photo" />
+    <p id="stage-empty" class="stage-empty">Waiting for photo...</p>
+
+    <!-- Subtle top bar -->
+    <div class="stage-top">
+      <button id="exit-stage-btn" class="mini-btn">Exit</button>
+      <div class="stage-top-right">
+        <button id="change-photo-btn" class="mini-btn hidden">Change Photo</button>
+        <a id="save-photo-btn" class="mini-btn primary-mini hidden" download>Save</a>
+      </div>
     </div>
 
-    <!-- SENDER VIEW -->
-    <section id="send-panel" class="card">
-      <label class="field-label" for="peer-code-input">1. Pair with Receiver</label>
-      <div class="row">
-        <input id="peer-code-input" type="text" placeholder="e.g. GFT-4821" autocomplete="off" />
-        <button id="connect-btn" class="btn primary">Pair</button>
-      </div>
-
-      <label class="field-label" for="photo-input">2. Select Photo</label>
-      <input id="photo-input" type="file" accept="image/*" />
-
-      <!-- Photo Preview (replaces camera view) -->
-      <div class="photo-stage">
-        <img id="sender-preview" class="stage-img hidden" alt="Selected photo" />
-        <p id="sender-placeholder" class="placeholder">Your selected photo will appear here</p>
-        <div id="gesture-signal" class="signal-pill hidden">Sensor Off</div>
-      </div>
-
-      <!-- Loading / Hold Bar -->
+    <!-- Subtle bottom signal + progress bar -->
+    <div class="stage-bottom">
+      <div id="stage-pill" class="signal-pill">Ready</div>
       <div class="progress-wrap">
-        <div id="hold-bar" class="progress-bar"></div>
+        <div id="stage-bar" class="progress-bar"></div>
       </div>
+    </div>
+  </div>
 
-      <button id="camera-btn" class="btn secondary">Enable Gesture Sensor</button>
-      <button id="manual-send-btn" class="btn outline" disabled>Or Tap to Ready Manually</button>
-
-      <!-- Invisible background camera -->
-      <video id="webcam" class="hidden-cam" autoplay playsinline muted></video>
-    </section>
-
-    <!-- RECEIVER VIEW -->
-    <section id="receive-panel" class="card hidden">
-      <p class="field-label">1. Your Pairing Code</p>
-      <div id="my-code" class="code-box">Generating...</div>
-
-      <button id="recv-camera-btn" class="btn secondary">Enable Gesture Sensor</button>
-
-      <!-- Received Photo Stage (replaces camera view) -->
-      <div class="photo-stage">
-        <img id="received-img" class="stage-img hidden" alt="Received photo" />
-        <p id="recv-placeholder" class="placeholder">Waiting for photo...</p>
-        <div id="recv-signal" class="signal-pill hidden">Sensor Off</div>
-      </div>
-
-      <div class="progress-wrap">
-        <div id="recv-bar" class="progress-bar"></div>
-      </div>
-
-      <a id="save-btn" class="btn primary hidden" download>Save Photo</a>
-
-      <div id="incoming-actions" class="row hidden">
-        <button id="accept-btn" class="btn outline">Catch Manually</button>
-        <button id="decline-btn" class="btn danger">Decline</button>
-      </div>
-
-      <!-- Invisible background camera -->
-      <video id="recv-webcam" class="hidden-cam" autoplay playsinline muted></video>
-    </section>
-  </main>
+  <!-- Invisible background camera -->
+  <video id="hidden-cam" class="hidden-cam" autoplay playsinline muted></video>
 
   <script type="module" src="app.js"></script>
 </body>
