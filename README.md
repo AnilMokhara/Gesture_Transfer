@@ -2,7 +2,7 @@
 
 A browser-based, peer-to-peer photo transfer web application controlled by real-time hand gestures. Built as an installable Progressive Web App (PWA), it lets you pair two devices with a 4-digit code, "grab" a photo on the sending device by closing your fist, and reveal it on the receiving device by opening your fist.
 
-**Live Demo:** [gesturefiletransfer.vercel.app](https://gesturefiletransfer.vercel.app)
+**Live Demo:** [gesturefiletransfer.vercel.app](https://gesturetransfer.vercel.app)
 
 ---
 
@@ -18,7 +18,7 @@ A browser-based, peer-to-peer photo transfer web application controlled by real-
 
 ## How It Works
 
-1. **Open the App:** Open [gesturefiletransfer.vercel.app](https://gesturefiletransfer.vercel.app) in Chrome on both devices.
+1. **Open the App:** Open [gesturefiletransfer.vercel.app](https://gesturetransfer.vercel.app) in Chrome on both devices.
 2. **Pair Devices:**
    - On the **Receiver**, switch to the **Receive Photo** tab to get a 4-digit code, then tap **Open Full-Screen Receiver**.
    - On the **Sender**, enter the 4-digit code, tap **Pair**, select a photo, and tap **Open Full-Screen Photo**.
@@ -41,7 +41,7 @@ A browser-based, peer-to-peer photo transfer web application controlled by real-
 ## Project Structure
 
 ```text
-Gesture_File_Transfer/
+Gesture_Transfer/
 ├── index.html      # App layout, setup views, and full-screen photo stage
 ├── style.css       # Mobile-first dark UI and transition animations
 ├── app.js          # MediaPipe hand tracking, gesture logic, compression, and WebRTC transfer
